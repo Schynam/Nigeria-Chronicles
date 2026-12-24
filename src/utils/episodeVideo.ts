@@ -1,10 +1,17 @@
-import { EPISODE_3_META, EpisodeAct } from '../data/episode3';
+import {
+  EPISODE_3_META,
+  EpisodeAct,
+  NARRATION_PACE_PRESETS,
+  NarrationPace,
+} from '../data/episode3';
 import { PrebuiltVoice, TtsModel } from '../types/studio';
 
 export interface ActTiming {
   actId: string;
   startSec: number;
   durationSec: number;
+  speechStartSec?: number;
+  speechDurationSec?: number;
 }
 
 export interface CaptionCue {
@@ -30,16 +37,26 @@ export interface VideoExportResult {
 
 const actWavCache = new Map<string, ArrayBuffer>();
 
+export function composeNarrationStyle(pace: NarrationPace = 'slow', style?: string): string {
+  const preset = NARRATION_PACE_PRESETS[pace] ?? NARRATION_PACE_PRESETS.slow;
+  const custom = style?.trim() || EPISODE_3_META.defaultDirection;
+  const combined = `${preset.stylePrefix} ${custom}`.trim();
+  return combined.length > 480 ? combined.slice(0, 480) : combined;
+}
+
 export async function fetchActWavArrayBuffer(params: {
   text: string;
   voiceName: PrebuiltVoice;
   style?: string;
+  pace?: NarrationPace;
   model?: TtsModel;
   signal?: AbortSignal;
 }): Promise<ArrayBuffer> {
   const model = params.model ?? 'gemini-3.8-flash-lite-tts';
-  const style = params.style?.trim() || EPISODE_3_META.defaultDirection;
-  const cacheKey = `${model}::${params.voiceName}::${style}::${params.text}`;
+  const pace = params.pace ?? EPISODE_3_META.defaultPace;
+  const style = composeNarrationStyle(pace, params.style);
+  const pacedText = params.text.replace(/\r\n/g, '\n').replace(/\n+/g, '\n\n').trim();
+  const cacheKey = `${model}::${params.voiceName}::${pace}::${style}::${pacedText}`;
   const cached = actWavCache.get(cacheKey);
   if (cached) {
     return cached.slice(0);
@@ -49,7 +66,7 @@ export async function fetchActWavArrayBuffer(params: {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      text: params.text,
+      text: pacedText,
       voiceName: params.voiceName,
       style,
       model,
@@ -84,7 +101,125 @@ export async function fetchActWavArrayBuffer(params: {
   return buf;
 }
 
-function encodeFloat32ToMonoWav(samples: Float32Array, sampleRate: number): Blob {
+const BROADCAST_SAMPLE_RATE = 48000;
+
+interface ParsedPcmWav {
+  samples: Int16Array;
+  sampleRate: number;
+}
+
+function parseRiffWavInt16(buffer: ArrayBuffer): ParsedPcmWav | null {
+  if (buffer.byteLength < 44) return null;
+  const view = new DataView(buffer);
+
+  const riff = String.fromCharCode(
+    view.getUint8(0),
+    view.getUint8(1),
+    view.getUint8(2),
+    view.getUint8(3)
+  );
+  const wave = String.fromCharCode(
+    view.getUint8(8),
+    view.getUint8(9),
+    view.getUint8(10),
+    view.getUint8(11)
+  );
+  if (riff !== 'RIFF' || wave !== 'WAVE') return null;
+
+  let offset = 12;
+  let audioFormat = 1;
+  let numChannels = 1;
+  let sampleRate = 24000;
+  let bitsPerSample = 16;
+  let dataOffset = -1;
+  let dataSize = 0;
+
+  while (offset + 8 <= buffer.byteLength) {
+    const chunkId = String.fromCharCode(
+      view.getUint8(offset),
+      view.getUint8(offset + 1),
+      view.getUint8(offset + 2),
+      view.getUint8(offset + 3)
+    );
+    const chunkSize = view.getUint32(offset + 4, true);
+
+    if (chunkId === 'fmt ') {
+      audioFormat = view.getUint16(offset + 8, true);
+      numChannels = view.getUint16(offset + 10, true);
+      sampleRate = view.getUint32(offset + 12, true);
+      bitsPerSample = view.getUint16(offset + 22, true);
+    } else if (chunkId === 'data') {
+      dataOffset = offset + 8;
+      dataSize = Math.min(chunkSize, buffer.byteLength - dataOffset);
+      break;
+    }
+
+    offset += 8 + chunkSize + (chunkSize % 2);
+  }
+
+  if (audioFormat !== 1 || bitsPerSample !== 16 || dataOffset < 0 || dataSize <= 0 || sampleRate <= 0) {
+    return null;
+  }
+
+  const totalFrames = Math.floor(dataSize / (2 * numChannels));
+  const samples = new Int16Array(totalFrames);
+  let bytePos = dataOffset;
+
+  if (numChannels === 1) {
+    for (let i = 0; i < totalFrames; i += 1) {
+      samples[i] = view.getInt16(bytePos, true);
+      bytePos += 2;
+    }
+  } else {
+    for (let i = 0; i < totalFrames; i += 1) {
+      let sum = 0;
+      for (let ch = 0; ch < numChannels; ch += 1) {
+        sum += view.getInt16(bytePos, true);
+        bytePos += 2;
+      }
+      samples[i] = Math.round(sum / numChannels);
+    }
+  }
+
+  return { samples, sampleRate };
+}
+
+function resampleInt16Mono(
+  samples: Int16Array,
+  fromRate: number,
+  toRate: number
+): Int16Array {
+  if (fromRate === toRate || samples.length === 0) {
+    return samples;
+  }
+
+  // Exact 2x integer upsample (24kHz -> 48kHz) preserves 1.000x duration and pitch cleanly.
+  if (toRate === fromRate * 2) {
+    const out = new Int16Array(samples.length * 2);
+    for (let i = 0; i < samples.length; i += 1) {
+      const curr = samples[i];
+      const next = i + 1 < samples.length ? samples[i + 1] : curr;
+      out[i * 2] = curr;
+      out[i * 2 + 1] = Math.round((curr + next) * 0.5);
+    }
+    return out;
+  }
+
+  const ratio = fromRate / toRate;
+  const outLen = Math.max(1, Math.round(samples.length / ratio));
+  const out = new Int16Array(outLen);
+  for (let i = 0; i < outLen; i += 1) {
+    const srcPos = i * ratio;
+    const idx = Math.floor(srcPos);
+    const frac = srcPos - idx;
+    const s0 = samples[Math.min(samples.length - 1, idx)];
+    const s1 = samples[Math.min(samples.length - 1, idx + 1)];
+    out[i] = Math.round(s0 + (s1 - s0) * frac);
+  }
+  return out;
+}
+
+function encodeInt16ToMonoWav(samples: Int16Array, sampleRate: number): Blob {
   const dataBytes = samples.length * 2;
   const buffer = new ArrayBuffer(44 + dataBytes);
   const view = new DataView(buffer);
@@ -100,107 +235,178 @@ function encodeFloat32ToMonoWav(samples: Float32Array, sampleRate: number): Blob
   writeStr(8, 'WAVE');
   writeStr(12, 'fmt ');
   view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // Mono
   view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
+  view.setUint32(28, sampleRate * 2, true); // byteRate
+  view.setUint16(32, 2, true); // blockAlign
+  view.setUint16(34, 16, true); // bitsPerSample
   writeStr(36, 'data');
   view.setUint32(40, dataBytes, true);
 
   let offset = 44;
   for (let i = 0; i < samples.length; i += 1) {
-    const clamped = Math.max(-1, Math.min(1, samples[i]));
-    view.setInt16(offset, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
+    view.setInt16(offset, samples[i], true);
     offset += 2;
   }
 
   return new Blob([buffer], { type: 'audio/wav' });
 }
 
+export function normalizeWavTo48kHzBlob(rawWav: ArrayBuffer): Blob {
+  const parsed = parseRiffWavInt16(rawWav);
+  if (!parsed) {
+    return new Blob([rawWav], { type: 'audio/wav' });
+  }
+  const upsampled = resampleInt16Mono(parsed.samples, parsed.sampleRate, BROADCAST_SAMPLE_RATE);
+  return encodeInt16ToMonoWav(upsampled, BROADCAST_SAMPLE_RATE);
+}
+
+async function decodeWavToInt16At48kHz(rawWav: ArrayBuffer): Promise<Int16Array> {
+  // Primary path: pure binary RIFF PCM parsing (immune to browser AudioContext sample-rate bugs).
+  const parsed = parseRiffWavInt16(rawWav);
+  if (parsed) {
+    return resampleInt16Mono(parsed.samples, parsed.sampleRate, BROADCAST_SAMPLE_RATE);
+  }
+
+  // Fallback for non-PCM responses only
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  const ctx = new AudioCtx();
+  try {
+    const audioBuffer = await ctx.decodeAudioData(rawWav.slice(0));
+    const channel = audioBuffer.getChannelData(0);
+    const int16 = new Int16Array(channel.length);
+    for (let i = 0; i < channel.length; i += 1) {
+      const clamped = Math.max(-1, Math.min(1, channel[i]));
+      int16[i] = clamped < 0 ? Math.round(clamped * 0x8000) : Math.round(clamped * 0x7fff);
+    }
+    return resampleInt16Mono(int16, audioBuffer.sampleRate, BROADCAST_SAMPLE_RATE);
+  } finally {
+    await ctx.close();
+  }
+}
+
 export async function synthesizeEpisodeVoiceover(params: {
   acts: EpisodeAct[];
   voiceName: PrebuiltVoice;
   style?: string;
+  pace?: NarrationPace;
   model?: TtsModel;
   signal?: AbortSignal;
   onStep?: (step: { current: number; total: number; label: string }) => void;
 }): Promise<SynthesizedEpisodeAudio> {
   const { acts, voiceName, style, model, signal, onStep } = params;
-  const AudioCtx =
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  const pace: NarrationPace = params.pace ?? EPISODE_3_META.defaultPace;
+  const pacePreset = NARRATION_PACE_PRESETS[pace] ?? NARRATION_PACE_PRESETS.slow;
 
-  const targetSampleRate = 24000;
-  const ctx = new AudioCtx({ sampleRate: targetSampleRate });
+  // Batch 6 acts into 2 balanced narration parts (Part I: Prologue–Act II, Part II: Act III–Outro)
+  // to reduce TTS quota usage by 67% (2 requests instead of 6) while keeping natural pacing.
+  const groups: EpisodeAct[][] =
+    acts.length <= 2
+      ? acts.map((a) => [a])
+      : [acts.slice(0, Math.ceil(acts.length / 2)), acts.slice(Math.ceil(acts.length / 2))];
 
-  try {
-    const decodedActs: Float32Array[] = [];
-    const sampleRates: number[] = [];
+  const decodedGroups: Int16Array[] = [];
 
-    for (let i = 0; i < acts.length; i += 1) {
-      if (signal?.aborted) {
-        throw new DOMException('Aborted', 'AbortError');
-      }
-      const act = acts[i];
-      onStep?.({
-        current: i + 1,
-        total: acts.length,
-        label: `Synthesizing ${act.indexLabel}: ${act.shortTitle} (${i + 1} of ${acts.length})`,
-      });
-
-      const rawWav = await fetchActWavArrayBuffer({
-        text: act.phoneticText,
-        voiceName,
-        style,
-        model,
-        signal,
-      });
-
-      const audioBuffer = await ctx.decodeAudioData(rawWav.slice(0));
-      sampleRates.push(audioBuffer.sampleRate);
-      decodedActs.push(new Float32Array(audioBuffer.getChannelData(0)));
+  for (let g = 0; g < groups.length; g += 1) {
+    if (signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
     }
+    const group = groups[g];
+    const groupLabel =
+      group.length === 1
+        ? `${group[0].indexLabel}: ${group[0].shortTitle}`
+        : `${group[0].indexLabel} – ${group[group.length - 1].indexLabel}`;
 
-    const effectiveRate = sampleRates[0] || targetSampleRate;
-    const pauseSamples = Math.round(effectiveRate * 0.9);
-    const tailSamples = Math.round(effectiveRate * 1.4);
+    onStep?.({
+      current: g + 1,
+      total: groups.length,
+      label: `Synthesizing Part ${g + 1} of ${groups.length} (${groupLabel})`,
+    });
 
-    let totalSamples = 0;
-    const actTimings: ActTiming[] = [];
+    const combinedText = group
+      .map((act) => act.phoneticText.replace(/\r\n/g, '\n').replace(/\n+/g, '\n\n').trim())
+      .join('\n\n\n');
 
-    for (let i = 0; i < decodedActs.length; i += 1) {
-      const startSec = totalSamples / effectiveRate;
-      const clipLen = decodedActs[i].length;
-      const gapLen = i < decodedActs.length - 1 ? pauseSamples : tailSamples;
-      actTimings.push({
-        actId: acts[i].id,
-        startSec,
-        durationSec: (clipLen + gapLen) / effectiveRate,
-      });
-      totalSamples += clipLen + gapLen;
+    const rawWav = await fetchActWavArrayBuffer({
+      text: combinedText,
+      voiceName,
+      style,
+      pace,
+      model,
+      signal,
+    });
+
+    const pcm48k = await decodeWavToInt16At48kHz(rawWav);
+    decodedGroups.push(pcm48k);
+
+    if (g < groups.length - 1 && !signal?.aborted) {
+      await new Promise((resolve) => setTimeout(resolve, 400));
     }
-
-    const merged = new Float32Array(totalSamples);
-    let cursor = 0;
-    for (let i = 0; i < decodedActs.length; i += 1) {
-      merged.set(decodedActs[i], cursor);
-      cursor += decodedActs[i].length;
-      cursor += i < decodedActs.length - 1 ? pauseSamples : tailSamples;
-    }
-
-    const wavBlob = encodeFloat32ToMonoWav(merged, effectiveRate);
-
-    return {
-      wavBlob,
-      totalDurationSec: totalSamples / effectiveRate,
-      actTimings,
-      sampleRate: effectiveRate,
-    };
-  } finally {
-    await ctx.close();
   }
+
+  const effectiveRate = BROADCAST_SAMPLE_RATE;
+  const leadInSamples = Math.round(effectiveRate * pacePreset.leadInSec);
+  const pauseSamples = Math.round(effectiveRate * pacePreset.betweenActSec);
+  const tailSamples = Math.round(effectiveRate * pacePreset.tailSec);
+
+  let totalSamples = 0;
+  const actTimings: ActTiming[] = [];
+
+  for (let g = 0; g < groups.length; g += 1) {
+    const group = groups[g];
+    const prePadSamples = g === 0 ? leadInSamples : 0;
+    const gapSamples = g < groups.length - 1 ? pauseSamples : tailSamples;
+    const groupStartSec = totalSamples / effectiveRate;
+    const groupSpeechStartSec = (totalSamples + prePadSamples) / effectiveRate;
+    const groupSpeechDurSec = decodedGroups[g].length / effectiveRate;
+    const gapSec = gapSamples / effectiveRate;
+
+    const weights = group.map((a) => Math.max(1, a.phoneticText.trim().length));
+    const totalWeight = weights.reduce((sum, w) => sum + w, 0);
+
+    let actSpeechCursor = groupSpeechStartSec;
+    for (let i = 0; i < group.length; i += 1) {
+      const shareDur = (weights[i] / totalWeight) * groupSpeechDurSec;
+      const isFirstInGroup = i === 0;
+      const isLastInGroup = i === group.length - 1;
+      const startSec = isFirstInGroup ? groupStartSec : actSpeechCursor;
+      const endSec = actSpeechCursor + shareDur + (isLastInGroup ? gapSec : 0);
+
+      actTimings.push({
+        actId: group[i].id,
+        startSec,
+        durationSec: Math.max(0.5, endSec - startSec),
+        speechStartSec: actSpeechCursor,
+        speechDurationSec: Math.max(0.5, shareDur),
+      });
+      actSpeechCursor += shareDur;
+    }
+
+    totalSamples += prePadSamples + decodedGroups[g].length + gapSamples;
+  }
+
+  const merged = new Int16Array(totalSamples);
+  let cursor = 0;
+  for (let g = 0; g < decodedGroups.length; g += 1) {
+    if (g === 0) {
+      cursor += leadInSamples;
+    }
+    merged.set(decodedGroups[g], cursor);
+    cursor += decodedGroups[g].length;
+    cursor += g < decodedGroups.length - 1 ? pauseSamples : tailSamples;
+  }
+
+  const wavBlob = encodeInt16ToMonoWav(merged, effectiveRate);
+
+  return {
+    wavBlob,
+    totalDurationSec: totalSamples / effectiveRate,
+    actTimings,
+    sampleRate: effectiveRate,
+  };
 }
 
 export function getDefaultActTimings(acts: EpisodeAct[]): ActTiming[] {
@@ -286,7 +492,11 @@ export function buildYouTubeSrt(acts: EpisodeAct[], timings?: ActTiming[]): stri
 
   acts.forEach((act, idx) => {
     const timing = resolved[idx];
-    const cues = buildActCaptions(act.displayText, timing.startSec, timing.durationSec);
+    const cues = buildActCaptions(
+      act.displayText,
+      timing.speechStartSec ?? timing.startSec,
+      timing.speechDurationSec ?? timing.durationSec
+    );
     for (const cue of cues) {
       lines.push(
         `${cueIndex}\n${formatSrtTime(cue.startSec)} --> ${formatSrtTime(cue.endSec)}\n${cue.text}\n`
@@ -433,6 +643,7 @@ export async function exportEpisodeVideo1080p(params: {
   audioMode: 'studio' | 'upload' | 'silent';
   voiceName: PrebuiltVoice;
   style?: string;
+  pace?: NarrationPace;
   model?: TtsModel;
   uploadedAudioFile?: File | null;
   burnSubtitles: boolean;
@@ -446,6 +657,7 @@ export async function exportEpisodeVideo1080p(params: {
     audioMode,
     voiceName,
     style,
+    pace,
     model,
     uploadedAudioFile,
     burnSubtitles,
@@ -497,6 +709,7 @@ export async function exportEpisodeVideo1080p(params: {
           acts: targetActs,
           voiceName,
           style,
+          pace,
           model,
           signal,
           onStep: ({ current, total, label }) => {
@@ -512,9 +725,23 @@ export async function exportEpisodeVideo1080p(params: {
       actTimings = studioAudio.actTimings;
       totalDurationSec = studioAudio.totalDurationSec;
 
-      playbackCtx = new AudioCtx({ sampleRate: studioAudio.sampleRate });
+      playbackCtx = new AudioCtx();
       const wavBuf = await studioAudio.wavBlob.arrayBuffer();
-      audioBufferToPlay = await playbackCtx.decodeAudioData(wavBuf.slice(0));
+      const parsedMaster = parseRiffWavInt16(wavBuf);
+      if (parsedMaster) {
+        const buf = playbackCtx.createBuffer(
+          1,
+          parsedMaster.samples.length,
+          parsedMaster.sampleRate
+        );
+        const channel = buf.getChannelData(0);
+        for (let i = 0; i < parsedMaster.samples.length; i += 1) {
+          channel[i] = parsedMaster.samples[i] / 32768;
+        }
+        audioBufferToPlay = buf;
+      } else {
+        audioBufferToPlay = await playbackCtx.decodeAudioData(wavBuf.slice(0));
+      }
     } else if (audioMode === 'upload' && uploadedAudioFile) {
       onProgress({
         phase: 'Decoding audio',
@@ -544,7 +771,13 @@ export async function exportEpisodeVideo1080p(params: {
     const allCues: CaptionCue[] = [];
     targetActs.forEach((act, idx) => {
       const timing = actTimings[idx];
-      allCues.push(...buildActCaptions(act.displayText, timing.startSec, timing.durationSec));
+      allCues.push(
+        ...buildActCaptions(
+          act.displayText,
+          timing.speechStartSec ?? timing.startSec,
+          timing.speechDurationSec ?? timing.durationSec
+        )
+      );
     });
 
     const width = 1920;

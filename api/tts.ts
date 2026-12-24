@@ -48,17 +48,19 @@ export async function POST(request: Request) {
   const style =
     typeof body.style === 'string' && body.style.trim().length > 0
       ? body.style.trim()
-      : 'Unhurried, authoritative documentary narrator with warm gravitas';
+      : 'Speak slowly and deliberately in a calm, unhurried historical documentary cadence. Pause noticeably after every comma, dash, sentence, and paragraph break. Warm authoritative gravitas.';
 
-  try {
-    const response = await ttsAi.models.generateContent({
-      model,
+  const pacedText = text.replace(/\r\n/g, '\n').replace(/\n+/g, '\n\n');
+
+  const synthesize = (targetModel: string) =>
+    ttsAi.models.generateContent({
+      model: targetModel,
       contents: [
         {
           role: 'user',
           parts: [
             {
-              text,
+              text: pacedText,
               speechMetadata: { style },
             },
           ],
@@ -73,6 +75,27 @@ export async function POST(request: Request) {
         },
       },
     });
+
+  try {
+    let response;
+    try {
+      response = await synthesize(model);
+    } catch (primaryErr) {
+      const msg = primaryErr instanceof Error ? primaryErr.message.toLowerCase() : '';
+      const status =
+        typeof primaryErr === 'object' && primaryErr !== null && 'status' in primaryErr
+          ? (primaryErr as { status?: unknown }).status
+          : undefined;
+      if (status === 429 || msg.includes('resource_exhausted')) {
+        const fallbackModel =
+          model === 'gemini-3.8-flash-lite-tts'
+            ? 'gemini-3.8-flash-tts'
+            : 'gemini-3.8-flash-lite-tts';
+        response = await synthesize(fallbackModel);
+      } else {
+        throw primaryErr;
+      }
+    }
 
     const inlineData = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
     const base64Audio = inlineData?.data;
@@ -94,6 +117,10 @@ export async function POST(request: Request) {
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Voiceover synthesis failed.';
-    return Response.json({ error: message }, { status: 500 });
+    const status =
+      typeof err === 'object' && err !== null && 'status' in err && typeof (err as { status?: unknown }).status === 'number'
+        ? (err as { status: number }).status
+        : 500;
+    return Response.json({ error: message }, { status });
   }
 }

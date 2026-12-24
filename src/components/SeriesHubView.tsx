@@ -76,7 +76,7 @@ export const SeriesHubView: React.FC<SeriesHubViewProps> = ({
               </h1>
 
               <p className="mt-4 text-base text-[#57534E] leading-relaxed max-w-xl">
-                An archival documentary monograph and companion screening library tracing Nigeria’s constitutional, press, labor, and grassroots movements from the 1914 Amalgamation through October 1, 1960.
+                An archival documentary monograph and companion screening library tracing Nigeria’s constitutional, press, labor, and grassroots movements from the 1903 conquest of Kano and Sokoto through October 1, 1960.
               </p>
 
               <div className="mt-7 pt-6 border-t border-[#E2DFD7]">
@@ -107,7 +107,16 @@ export const SeriesHubView: React.FC<SeriesHubViewProps> = ({
                 onClick={onOpenEpisode1}
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-[#D4CFC4] bg-white text-[#181816] text-sm font-medium hover:border-[#181816] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                Watch Episode 01
+                Episode 01
+                <ArrowRight className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenEpisode2}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-[#D4CFC4] bg-white text-[#181816] text-sm font-medium hover:border-[#181816] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Episode 02
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
@@ -200,7 +209,7 @@ export const SeriesHubView: React.FC<SeriesHubViewProps> = ({
                 <div className="md:col-span-6 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-[#6B675E]">
                     <span className={isAvailable ? 'text-[#14532D] font-medium' : 'text-[#57534E]'}>
-                      {hasYoutube && ep.id !== 'ep-03' ? 'YouTube Screening' : ep.statusLabel}
+                      {hasYoutube ? 'Released on YouTube' : ep.statusLabel}
                     </span>
                     <span aria-hidden="true">·</span>
                     <span>{ep.numberLabel}</span>
@@ -278,7 +287,7 @@ export const SeriesHubView: React.FC<SeriesHubViewProps> = ({
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <h2 className="font-serif text-2xl sm:text-3xl font-semibold text-[#181816]">
-              Historical Milestones (1914 – 1960)
+              Historical Milestones (1903 – 1960)
             </h2>
             <p className="text-sm text-[#57534E] mt-1">
               Follow the turning points linking all five episodes of the series.
@@ -331,7 +340,23 @@ export const SeriesHubView: React.FC<SeriesHubViewProps> = ({
                 {ms.summary}
               </div>
               <div className="md:col-span-2 text-xs text-[#78716C] md:text-right">
-                {ms.episodeId === 'ep-03' ? (
+                {ms.episodeId === 'ep-01' ? (
+                  <button
+                    type="button"
+                    onClick={onOpenEpisode1}
+                    className="text-[#14532D] font-medium hover:underline underline-offset-4 cursor-pointer"
+                  >
+                    Open Ep. 01
+                  </button>
+                ) : ms.episodeId === 'ep-02' ? (
+                  <button
+                    type="button"
+                    onClick={onOpenEpisode2}
+                    className="text-[#14532D] font-medium hover:underline underline-offset-4 cursor-pointer"
+                  >
+                    Open Ep. 02
+                  </button>
+                ) : ms.episodeId === 'ep-03' ? (
                   <button
                     type="button"
                     onClick={() => onOpenEpisode3(0)}

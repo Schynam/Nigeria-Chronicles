@@ -18,8 +18,10 @@ const ALLOWED_MODELS = [
 type TtsModel = (typeof ALLOWED_MODELS)[number];
 
 const MAX_SCRIPT_LENGTH = 6000;
-const MAX_STYLE_LENGTH = 300;
+const MAX_STYLE_LENGTH = 500;
 const MAX_TURNS = 40;
+const DEFAULT_DOCUMENTARY_STYLE =
+  'Speak slowly and deliberately in a calm, unhurried historical documentary cadence. Pause noticeably after every comma, dash, sentence, and paragraph break. Warm authoritative gravitas.';
 
 // speechMetadata and speechConfig require v1beta (SDK 3.0+ defaults to v1).
 const ttsAi = new GoogleGenAI({
@@ -45,6 +47,21 @@ interface ParsedApiError {
   message: string;
 }
 
+function isDailyQuotaError(err: unknown): boolean {
+  const raw = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  return (
+    raw.includes('perday') ||
+    raw.includes('per day') ||
+    raw.includes('generate_content_free_tier_requests')
+  );
+}
+
+function getFallbackTtsModel(model: TtsModel): TtsModel {
+  return model === 'gemini-3.8-flash-lite-tts'
+    ? 'gemini-3.8-flash-tts'
+    : 'gemini-3.8-flash-lite-tts';
+}
+
 function parseGeminiError(err: unknown): ParsedApiError {
   const rawMessage = err instanceof Error ? err.message : String(err);
   const statusMatch =
@@ -61,9 +78,16 @@ function parseGeminiError(err: unknown): ParsedApiError {
     };
   }
   if (lower.includes('resource_exhausted') || statusMatch === 429) {
+    if (isDailyQuotaError(err)) {
+      return {
+        status: 429,
+        message:
+          'Free-tier daily TTS request limit reached for this API key. Select a billing-enabled API key in Settings > Secrets for higher limits, or try again after the daily quota resets.',
+      };
+    }
     return {
       status: 429,
-      message: 'Rate limit or quota exceeded. Wait a moment and try again, or verify your API billing tier in Settings > Secrets.',
+      message: 'Rate limit reached. Wait a moment and try again, or verify your API billing tier in Settings > Secrets.',
     };
   }
   if (lower.includes('not_found') || statusMatch === 404) {
@@ -85,21 +109,56 @@ function parseGeminiError(err: unknown): ParsedApiError {
   };
 }
 
-async function withRetry<T>(fn: () => Promise<T>, maxRetries = 2): Promise<T> {
+async function withRetry<T>(fn: () => Promise<T>, maxRetries = 3): Promise<T> {
   let attempt = 0;
   while (true) {
     try {
       return await fn();
     } catch (err) {
+      if (isDailyQuotaError(err)) {
+        throw err;
+      }
       const parsed = parseGeminiError(err);
       const retryable = parsed.status >= 500 || parsed.status === 429;
       if (!retryable || attempt >= maxRetries) {
         throw err;
       }
       attempt += 1;
-      const delayMs = 450 * Math.pow(2, attempt - 1);
+      const baseDelay = parsed.status === 429 ? 1400 : 500;
+      const delayMs = baseDelay * Math.pow(2, attempt - 1);
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
+  }
+}
+
+async function generateSingleAudioWithFallback(payload: ValidatedSinglePayload) {
+  const callModel = (model: TtsModel) =>
+    withRetry(() =>
+      ttsAi.models.generateContent({
+        model,
+        contents: buildSingleParts(payload),
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: payload.voiceName },
+            },
+          },
+        },
+      })
+    );
+
+  try {
+    const response = await callModel(payload.model);
+    return { response, usedModel: payload.model };
+  } catch (err) {
+    const parsed = parseGeminiError(err);
+    if (parsed.status === 429) {
+      const fallbackModel = getFallbackTtsModel(payload.model);
+      const response = await callModel(fallbackModel);
+      return { response, usedModel: fallbackModel };
+    }
+    throw err;
   }
 }
 
@@ -290,23 +349,14 @@ async function createApp() {
       return;
     }
 
-    const payload = validation.data;
+    const payload: ValidatedSinglePayload = {
+      ...validation.data,
+      text: validation.data.text.replace(/\r\n/g, '\n').replace(/\n+/g, '\n\n'),
+      style: validation.data.style || DEFAULT_DOCUMENTARY_STYLE,
+    };
 
     try {
-      const response = await withRetry(() =>
-        ttsAi.models.generateContent({
-          model: payload.model,
-          contents: buildSingleParts(payload),
-          config: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName: payload.voiceName },
-              },
-            },
-          },
-        })
-      );
+      const { response, usedModel } = await generateSingleAudioWithFallback(payload);
 
       const inlineData = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
       const base64Audio = inlineData?.data;
@@ -318,6 +368,7 @@ async function createApp() {
 
       const wavBuffer = Buffer.from(base64Audio, 'base64');
       res.setHeader('Content-Type', inlineData?.mimeType || 'audio/wav');
+      res.setHeader('X-TTS-Model', usedModel);
       res.setHeader('Cache-Control', 'no-store');
       res.send(wavBuffer);
     } catch (err) {
@@ -342,20 +393,7 @@ async function createApp() {
     const payload = validation.data;
 
     try {
-      const response = await withRetry(() =>
-        ttsAi.models.generateContent({
-          model: payload.model,
-          contents: buildSingleParts(payload),
-          config: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName: payload.voiceName },
-              },
-            },
-          },
-        })
-      );
+      const { response, usedModel } = await generateSingleAudioWithFallback(payload);
 
       const inlineData = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
       const base64Audio = inlineData?.data;
@@ -368,7 +406,7 @@ async function createApp() {
       res.json({
         audioBase64: base64Audio,
         mimeType: inlineData?.mimeType || 'audio/wav',
-        model: payload.model,
+        model: usedModel,
         voiceName: payload.voiceName,
         sampleRate: 24000,
         channels: 1,

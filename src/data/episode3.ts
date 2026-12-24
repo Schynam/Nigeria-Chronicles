@@ -30,6 +30,51 @@ export interface PronunciationEntry {
   context: string;
 }
 
+export type NarrationPace = 'slow' | 'measured' | 'standard';
+
+export interface NarrationPacePreset {
+  id: NarrationPace;
+  label: string;
+  description: string;
+  stylePrefix: string;
+  leadInSec: number;
+  betweenActSec: number;
+  tailSec: number;
+}
+
+export const NARRATION_PACE_PRESETS: Record<NarrationPace, NarrationPacePreset> = {
+  slow: {
+    id: 'slow',
+    label: 'Documentary Slow',
+    description: 'Unhurried museum cadence with generous pauses at sentences and between acts',
+    stylePrefix:
+      'Speak slowly and deliberately in a calm, unhurried historical documentary cadence. Pause noticeably after every comma, dash, sentence, and paragraph break.',
+    leadInSec: 0.85,
+    betweenActSec: 2.2,
+    tailSec: 2.4,
+  },
+  measured: {
+    id: 'measured',
+    label: 'Measured',
+    description: 'Steady broadcast documentary pace with clear breathing room between acts',
+    stylePrefix:
+      'Speak at a calm, measured, unhurried documentary pace with clear articulation and natural pauses between sentences and paragraphs.',
+    leadInSec: 0.65,
+    betweenActSec: 1.6,
+    tailSec: 1.8,
+  },
+  standard: {
+    id: 'standard',
+    label: 'Standard',
+    description: 'Natural conversational narrator speed with shorter act transitions',
+    stylePrefix:
+      'Speak in a clear, authoritative documentary voice with steady pacing and crisp diction.',
+    leadInSec: 0.45,
+    betweenActSec: 1.1,
+    tailSec: 1.4,
+  },
+};
+
 export const EPISODE_3_META = {
   seriesTitle: 'Nigeria: The Road to Independence',
   episodeNumber: 'Episode 03',
@@ -39,8 +84,9 @@ export const EPISODE_3_META = {
     'How students, journalists, and railway workers turned scattered colonial protests into a unified nationwide demand for self-rule.',
   totalDurationSec: 530, // 8:50
   defaultVoice: 'Charon' as const,
+  defaultPace: 'slow' as NarrationPace,
   defaultDirection:
-    'Unhurried, authoritative historical documentary narrator with warm gravitas, crisp articulation, and natural dramatic pauses',
+    'Warm authoritative historical documentary narrator with deep gravitas, clear enunciation, and lingering pauses at key moments',
   nextEpisodeTeaser:
     'Episode 04 · The Richards & Macpherson Constitutions (1946–1953)',
 };

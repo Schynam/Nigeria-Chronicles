@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Episode12View } from './components/Episode12View';
+import { Episode1Monograph } from './components/Episode1Monograph';
+import { Episode2Monograph } from './components/Episode2Monograph';
 import { Episode3Monograph } from './components/Episode3Monograph';
 import { SeriesHubView } from './components/SeriesHubView';
 import { SERIES_EPISODES } from './data/series';
@@ -17,7 +18,13 @@ function loadInitialYoutubeUrls(): Record<string, string> {
     const raw = window.localStorage.getItem(YOUTUBE_URLS_STORAGE_KEY);
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Record<string, string>;
-    return { ...defaults, ...parsed };
+    const merged: Record<string, string> = { ...defaults };
+    for (const [key, val] of Object.entries(parsed)) {
+      if (typeof val === 'string' && val.trim().length > 0) {
+        merged[key] = val;
+      }
+    }
+    return merged;
   } catch {
     return defaults;
   }
@@ -37,13 +44,13 @@ function parseRouteFromHash(hash: string): SiteRoute {
   ) {
     return 'episode-3';
   }
-  // Default directly to Episode 03 so visitors and producers land on the live new episode
-  return 'episode-3';
+  // Default to the unified Series Hub showcasing Episodes 01, 02, and 03 together
+  return 'hub';
 }
 
 export default function App() {
   const [route, setRoute] = useState<SiteRoute>(() =>
-    typeof window !== 'undefined' ? parseRouteFromHash(window.location.hash) : 'episode-3'
+    typeof window !== 'undefined' ? parseRouteFromHash(window.location.hash) : 'hub'
   );
   const [youtubeUrls, setYoutubeUrls] = useState<Record<string, string>>(() =>
     typeof window !== 'undefined' ? loadInitialYoutubeUrls() : {}
@@ -217,23 +224,19 @@ export default function App() {
         )}
 
         {route === 'episode-1' && (
-          <Episode12View
-            episodeId="ep-01"
+          <Episode1Monograph
             youtubeUrl={youtubeUrls['ep-01'] ?? ''}
-            onSaveYoutubeUrl={handleSaveYoutubeUrl}
-            onBackToHub={() => navigateTo('hub')}
+            onSaveYoutubeUrl={(url) => handleSaveYoutubeUrl('ep-01', url)}
+            onOpenSeriesHub={() => navigateTo('hub')}
             onOpenEpisode2={() => navigateTo('episode-2')}
-            onOpenEpisode3={() => navigateTo('episode-3')}
           />
         )}
 
         {route === 'episode-2' && (
-          <Episode12View
-            episodeId="ep-02"
+          <Episode2Monograph
             youtubeUrl={youtubeUrls['ep-02'] ?? ''}
-            onSaveYoutubeUrl={handleSaveYoutubeUrl}
-            onBackToHub={() => navigateTo('hub')}
-            onOpenEpisode2={() => navigateTo('episode-2')}
+            onSaveYoutubeUrl={(url) => handleSaveYoutubeUrl('ep-02', url)}
+            onOpenSeriesHub={() => navigateTo('hub')}
             onOpenEpisode3={() => navigateTo('episode-3')}
           />
         )}

@@ -22,8 +22,12 @@ import {
   EPISODE_3_META,
   EPISODE_3_PRONUNCIATIONS,
   EpisodeAct,
+  NARRATION_PACE_PRESETS,
+  NarrationPace,
   PronunciationEntry,
 } from '../data/episode3';
+import vercelTtsSource from '../../api/tts.ts?raw';
+import vercelConfigSource from '../../vercel.json?raw';
 import { VOICE_PROFILES } from '../data/presets';
 import {
   EPISODE_3_CHRONOLOGY,
@@ -41,6 +45,7 @@ import {
   exportEpisodeVideo1080p,
   fetchActWavArrayBuffer,
   getDefaultActTimings,
+  normalizeWavTo48kHzBlob,
   pickSupportedVideoCodec,
   SynthesizedEpisodeAudio,
   synthesizeEpisodeVoiceover,
@@ -77,8 +82,9 @@ export const Episode3Monograph: React.FC<Episode3MonographProps> = ({
   const [ytError, setYtError] = useState<string | null>(null);
   const [ytSavedNotice, setYtSavedNotice] = useState<boolean>(false);
 
-  // Voice & direction settings
+  // Voice, pace & direction settings
   const [voiceName, setVoiceName] = useState<PrebuiltVoice>(EPISODE_3_META.defaultVoice);
+  const [narrationPace, setNarrationPace] = useState<NarrationPace>(EPISODE_3_META.defaultPace);
   const [direction, setDirection] = useState<string>(EPISODE_3_META.defaultDirection);
 
   // Screening playback state
@@ -154,7 +160,11 @@ export const Episode3Monograph: React.FC<Episode3MonographProps> = ({
 
   const allCaptions = useMemo(() => {
     return acts.flatMap((act, idx) =>
-      buildActCaptions(act.displayText, actTimings[idx].startSec, actTimings[idx].durationSec)
+      buildActCaptions(
+        act.displayText,
+        actTimings[idx].speechStartSec ?? actTimings[idx].startSec,
+        actTimings[idx].speechDurationSec ?? actTimings[idx].durationSec
+      )
     );
   }, [acts, actTimings]);
 
@@ -304,6 +314,7 @@ export const Episode3Monograph: React.FC<Episode3MonographProps> = ({
         acts,
         voiceName,
         style: direction,
+        pace: narrationPace,
         signal: controller.signal,
         onStep: (step) => setSynthProgress(step),
       });
@@ -312,7 +323,7 @@ export const Episode3Monograph: React.FC<Episode3MonographProps> = ({
       setCurrentTime(0);
       setScreeningSource('interactive');
       setNoticeMessage(
-        `Studio Voiceover ready (${formatTimecode(result.totalDurationSec)} · ${formatBytes(result.wavBlob.size)}). Press Play to screen with full narration or export your 1080p YouTube video.`
+        `Studio Voiceover ready (${NARRATION_PACE_PRESETS[narrationPace].label} · ${formatTimecode(result.totalDurationSec)} · ${formatBytes(result.wavBlob.size)}). Press Play to screen, click WAV to download, or export your 1080p YouTube video.`
       );
     } catch (err) {
       if (!(err instanceof DOMException && err.name === 'AbortError')) {
@@ -338,8 +349,9 @@ export const Episode3Monograph: React.FC<Episode3MonographProps> = ({
         text: textToSpeak,
         voiceName,
         style: direction,
+        pace: narrationPace,
       });
-      const blob = new Blob([wavBuf], { type: 'audio/wav' });
+      const blob = normalizeWavTo48kHzBlob(wavBuf);
       const url = URL.createObjectURL(blob);
       const audio = new Audio(url);
       auditionAudioRef.current = audio;
@@ -381,6 +393,7 @@ export const Episode3Monograph: React.FC<Episode3MonographProps> = ({
         audioMode: exportAudioMode,
         voiceName,
         style: direction,
+        pace: narrationPace,
         uploadedAudioFile,
         burnSubtitles,
         existingStudioAudio: exportScope === 'full' ? studioAudio : null,
@@ -477,6 +490,16 @@ export const Episode3Monograph: React.FC<Episode3MonographProps> = ({
     const txt = buildYouTubeChaptersTxt(acts, actTimings);
     triggerTextDownload('nigeria-1930-1945-episode-3-youtube-chapters.txt', txt);
     setNoticeMessage('Saved YouTube description and chapter timestamps (.txt) to your downloads.');
+  };
+
+  const handleDownloadVercelTts = () => {
+    triggerTextDownload('tts.ts', vercelTtsSource, 'text/plain;charset=utf-8');
+    setNoticeMessage('Saved tts.ts to your downloads. Place it inside an api/ folder (api/tts.ts) in your Vercel repository.');
+  };
+
+  const handleDownloadVercelConfig = () => {
+    triggerTextDownload('vercel.json', vercelConfigSource, 'application/json;charset=utf-8');
+    setNoticeMessage('Saved vercel.json to your downloads. Place it in the root folder of your Vercel repository.');
   };
 
   const handleCopyChapters = async () => {
@@ -795,7 +818,7 @@ export const Episode3Monograph: React.FC<Episode3MonographProps> = ({
                   </button>
 
                   <div className="flex items-center gap-0.5 p-0.5 bg-[#EFECE5] rounded-lg">
-                    {[1, 1.25, 1.5].map((rate) => (
+                    {[0.85, 0.9, 1, 1.25].map((rate) => (
                       <button
                         key={rate}
                         type="button"
@@ -861,7 +884,7 @@ export const Episode3Monograph: React.FC<Episode3MonographProps> = ({
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#D4CFC4] bg-white text-[#57534E] text-xs font-medium hover:border-[#181816] hover:text-[#181816] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5" />
-                  Voice &amp; Pronunciation ({voiceName})
+                  Voice &amp; Pace ({voiceName} · {NARRATION_PACE_PRESETS[narrationPace].label})
                 </button>
               </div>
 
@@ -1108,6 +1131,22 @@ export const Episode3Monograph: React.FC<Episode3MonographProps> = ({
                     >
                       Download Subtitles (.srt)
                     </button>
+                    <span aria-hidden="true">·</span>
+                    <button
+                      type="button"
+                      onClick={handleDownloadVercelTts}
+                      className="hover:text-[#181816] underline underline-offset-4 cursor-pointer"
+                    >
+                      Download api/tts.ts
+                    </button>
+                    <span aria-hidden="true">·</span>
+                    <button
+                      type="button"
+                      onClick={handleDownloadVercelConfig}
+                      className="hover:text-[#181816] underline underline-offset-4 cursor-pointer"
+                    >
+                      Download vercel.json
+                    </button>
                   </div>
 
                   <div className="flex items-center gap-2.5">
@@ -1178,7 +1217,7 @@ export const Episode3Monograph: React.FC<Episode3MonographProps> = ({
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-                  <div className="md:col-span-4">
+                  <div className="md:col-span-3">
                     <label
                       htmlFor="mono-voice-select"
                       className="block text-xs font-medium text-[#181816] mb-1.5"
@@ -1202,7 +1241,32 @@ export const Episode3Monograph: React.FC<Episode3MonographProps> = ({
                     </select>
                   </div>
 
-                  <div className="md:col-span-8">
+                  <div className="md:col-span-4">
+                    <span className="block text-xs font-medium text-[#181816] mb-1.5">
+                      Narration Pace (baked into WAV)
+                    </span>
+                    <div className="grid grid-cols-3 gap-1 p-1 bg-[#EFECE5] rounded-lg">
+                      {(['slow', 'measured', 'standard'] as const).map((paceKey) => (
+                        <button
+                          key={paceKey}
+                          type="button"
+                          onClick={() => {
+                            setNarrationPace(paceKey);
+                            setStudioAudio(null);
+                          }}
+                          className={`px-2 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                            narrationPace === paceKey
+                              ? 'bg-white text-[#181816] shadow-xs'
+                              : 'text-[#57534E] hover:text-[#181816]'
+                          }`}
+                        >
+                          {paceKey === 'slow' ? 'Slow' : paceKey === 'measured' ? 'Measured' : 'Standard'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="md:col-span-5">
                     <label
                       htmlFor="mono-direction-input"
                       className="block text-xs font-medium text-[#181816] mb-1.5"
@@ -1221,6 +1285,9 @@ export const Episode3Monograph: React.FC<Episode3MonographProps> = ({
                     />
                   </div>
                 </div>
+                <p className="text-xs text-[#6B675E]">
+                  {NARRATION_PACE_PRESETS[narrationPace].description} ({NARRATION_PACE_PRESETS[narrationPace].betweenActSec.toFixed(1)}s pause between acts). Re-render Studio Voiceover after changing pace.
+                </p>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   {pronunciations.map((entry) => (

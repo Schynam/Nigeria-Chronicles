@@ -69,8 +69,8 @@ export const SERIES_EPISODES: SeriesEpisode[] = [
     statusLabel: 'Released on YouTube',
     formatLabel: 'YouTube Screening · Companion Monograph',
     runtimeLabel: '8:45',
-    coverSrc: '/src/assets/images/ep3_hook_lagos_1930s_1798124800608.jpg',
-    coverAlt: 'Archival oil painting of Lagos Marina waterfront and harbor streets',
+    coverSrc: '/src/assets/images/ep01_road_amalgamation.jpg',
+    coverAlt: 'Archival oil painting illustrating the 1903–1914 road to Nigerian amalgamation',
     summary:
       'Traces the conquest of the Sokoto Caliphate, Lord Lugard’s Indirect Rule framework, and the 1914 fiscal amalgamation of the Northern and Southern Protectorates.',
     defaultYoutubeUrl: 'https://www.youtube.com/watch?v=ZpoEnGKY1Xs',
@@ -83,11 +83,11 @@ export const SERIES_EPISODES: SeriesEpisode[] = [
     title: 'Early Resistance & The Aba Women’s War',
     subtitle: 'Printing presses in Lagos, the 1922 Clifford Constitution, and Ogu Umunwanyi',
     status: 'interactive',
-    statusLabel: 'Published Companion',
-    formatLabel: 'Companion Archive · 1914–1929 Chronicle',
-    runtimeLabel: '8:45',
-    coverSrc: '/src/assets/images/ep3_act1_yaba_nym_1798124802285.jpg',
-    coverAlt: 'Archival painting of early Nigerian civic organizers in Lagos',
+    statusLabel: 'Interactive Monograph',
+    formatLabel: 'Interactive Screening Room · 6 Archival Plates · Studio Voiceover',
+    runtimeLabel: '9:00',
+    coverSrc: '/src/assets/images/plate_05_aba_womens_war_1929_1797079620955.jpg',
+    coverAlt: 'Archival oil painting depicting the 1929 Aba Women’s War (Ogu Umunwanyi)',
     summary:
       'Examines Herbert Macaulay’s NNDP, the limited 1922 Clifford Constitution elections, and the 1929 Aba Women’s War that forced the colonial government into an inquiry.',
     keyFigures: ['Herbert Macaulay', 'Nwanyeruwa', 'Sir Hugh Clifford'],
@@ -98,14 +98,15 @@ export const SERIES_EPISODES: SeriesEpisode[] = [
     eraLabel: '1930 – 1945',
     title: 'Youth Movements & The Demand for Independence',
     subtitle: 'Nnamdi Azikiwe, Obafemi Awolowo, the NYM, and the 1945 General Strike',
-    status: 'interactive',
-    statusLabel: 'Now Screening',
-    formatLabel: 'Interactive Screening Room · 6 Archival Plates · 1080p Export',
+    status: 'youtube',
+    statusLabel: 'Released on YouTube',
+    formatLabel: 'YouTube Screening · Interactive Companion · 6 Archival Plates',
     runtimeLabel: '8:50',
     coverSrc: '/src/assets/images/ep3_act2_west_african_pilot_1798124804237.jpg',
     coverAlt: 'Archival painting of the 1937 West African Pilot printing press in Lagos',
     summary:
       'Chronicles the Yaba Higher College protest, the 1938 Nigerian Youth Charter, the West African Pilot press network, WWII mobilization, the NCNC, and Michael Imoudu’s 1945 General Strike.',
+    defaultYoutubeUrl: 'https://www.youtube.com/watch?v=PXcnBGeo-mU',
     keyFigures: [
       'Nnamdi Azikiwe',
       'Obafemi Awolowo',
@@ -124,8 +125,8 @@ export const SERIES_EPISODES: SeriesEpisode[] = [
     statusLabel: 'Next Episode',
     formatLabel: 'In Preparation · Companion Outline',
     runtimeLabel: 'Est. 9:30',
-    coverSrc: '/src/assets/images/ep3_outro_self_rule_horizon_1798124807489.jpg',
-    coverAlt: 'Archival painting of a Nigerian civic square at sunrise in 1945',
+    coverSrc: '/src/assets/images/ep04_constitutional_era.jpg',
+    coverAlt: 'Archival oil painting representing Nigeria’s constitutional negotiations from 1946 to 1953',
     summary:
       'Explores how colonial governors responded to postwar nationalism with the Richards (1946) and Macpherson (1951) Constitutions as regional politics crystallized.',
     keyFigures: ['Sir Arthur Richards', 'Sir John Macpherson', 'Ahmadu Bello', 'Anthony Enahoro'],
@@ -140,8 +141,8 @@ export const SERIES_EPISODES: SeriesEpisode[] = [
     statusLabel: 'Planned Finale',
     formatLabel: 'Series Finale · Planned',
     runtimeLabel: 'Est. 10:00',
-    coverSrc: '/src/assets/images/ep3_act4_1945_general_strike_1798124805965.jpg',
-    coverAlt: 'Archival documentary illustration of Nigerian national mobilization',
+    coverSrc: '/src/assets/images/ep05_independence_1960.jpg',
+    coverAlt: 'Archival oil painting celebrating Nigerian Independence at Tafawa Balewa Square in 1960',
     summary:
       'Follows the London constitutional conferences, regional self-government, the 1959 federal elections, and the lowering of the Union Jack on October 1, 1960.',
     keyFigures: ['Abubakar Tafawa Balewa', 'Nnamdi Azikiwe', 'Obafemi Awolowo', 'Ahmadu Bello'],
@@ -149,6 +150,15 @@ export const SERIES_EPISODES: SeriesEpisode[] = [
 ];
 
 export const SERIES_MILESTONES: SeriesMilestone[] = [
+  {
+    id: 'ms-1903',
+    year: '1903',
+    episodeId: 'ep-01',
+    episodeNumber: 'Ep. 01',
+    title: 'British Conquest of Kano & the Sokoto Caliphate',
+    location: 'Kano, Sokoto & Burmi',
+    summary: 'Lord Lugard’s West African Frontier Force captures Kano and Sokoto, establishing Indirect Rule across the North.',
+  },
   {
     id: 'ms-1914',
     year: '1914',
